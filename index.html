@@ -524,23 +524,25 @@
   </script>
 
   <details class="visitor-counter" id="visitor-counter">
-    <summary aria-controls="visitor-panel" title="Expand monthly website statistics">
-      <span class="visitor-stat"><span data-copy lang="zh-TW">今日瀏覽</span><span data-copy lang="en">Today</span><strong id="views-today">—</strong></span>
+    <summary aria-controls="visitor-panel" title="Expand daily and cumulative website statistics">
+      <span class="visitor-stat"><span data-copy lang="zh-TW">本週瀏覽</span><span data-copy lang="en">This week</span><strong id="views-week">—</strong></span>
       <span class="visitor-stat"><span data-copy lang="zh-TW">累計瀏覽</span><span data-copy lang="en">Total</span><strong id="views-total">—</strong></span>
       <span class="visitor-toggle" aria-hidden="true">⌄</span>
     </summary>
     <div class="visitor-panel" id="visitor-panel">
       <h3><span data-copy lang="zh-TW">網站瀏覽趨勢</span><span data-copy lang="en">Website traffic trends</span></h3>
-      <p class="visitor-plot-title"><span data-copy lang="zh-TW">每月瀏覽量</span><span data-copy lang="en">Monthly views</span></p><div class="visitor-plot" id="visitor-monthly"></div>
+      <p class="visitor-plot-title"><span data-copy lang="zh-TW">每日瀏覽量</span><span data-copy lang="en">Daily views</span></p><div class="visitor-plot" id="visitor-daily"></div>
       <p class="visitor-plot-title"><span data-copy lang="zh-TW">累積瀏覽量</span><span data-copy lang="en">Cumulative views</span></p><div class="visitor-plot" id="visitor-cumulative"></div>
       <p class="visitor-note" id="visitor-note" role="status" aria-live="polite"></p>
-      <p class="visitor-note"><span data-copy lang="zh-TW">自 2026/11/13 起計數（臺灣時間），統計網頁瀏覽次數，非不重複訪客。</span><span data-copy lang="en">Since Nov 13, 2026 (Taiwan time); page views, not unique visitors.</span></p>
+      <p class="visitor-note"><span data-copy lang="zh-TW">週一至週日計為一週；自 2026/11/13 起計數（臺灣時間）。統計為瀏覽次數，非不重複訪客。</span><span data-copy lang="en">Weeks run Monday–Sunday (Taiwan time); counted since Nov 13, 2026. Page views, not unique visitors.</span></p>
     </div>
   </details>
   <script>
   (function(){
     const base='https://countapi.mileshilliard.com/api/v1/';
-    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replaceAll('/','-');
+    const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+    const piece=type=>parts.find(x=>x.type===type).value;
+    const day=piece('year')+'-'+piece('month')+'-'+piece('day');
     const prefix='chlab_nsysu_home_views_',totalKey='chlab_nsysu_home_views_total_20261113';
     const counts=new Map(),first='2026-11-13',chartPanel=document.getElementById('visitor-counter');
     const note=document.getElementById('visitor-note');
@@ -566,21 +568,29 @@
         return n;
       }catch(e){el.textContent='—';return null}
     }
-    const active=Promise.all([countCurrent(prefix+day,'views-today'),countCurrent(totalKey,'views-total')]).then(a=>{if(a[0]!==null)counts.set(day,a[0]);total=a[1]});
-    function monthList(){
-      const list=[],start=new Date(first+'T00:00:00Z'),end=new Date(day+'T00:00:00Z');
-      const d=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth(),1));
-      while(d<=end){list.push(d.toISOString().slice(0,7));d.setUTCMonth(d.getUTCMonth()+1)}
-      return list;
-    }
-    function daysOf(month){
-      const [year,m]=month.split('-').map(Number);
-      const firstStamp=Date.parse(first+'T00:00:00Z'),endStamp=Date.parse(day+'T00:00:00Z');
+    const DAY=86400000,iso=date=>date.toISOString().slice(0,10);
+    const today=new Date(day+'T00:00:00Z'),firstDate=new Date(first+'T00:00:00Z');
+    const weekStart=new Date(today.getTime()-((today.getUTCDay()+6)%7)*DAY);
+    function dayRange(from,to){
       const result=[];
-      for(let t=Date.UTC(year,m-1,1);t<=Date.UTC(year,m,0);t+=86400000)
-        if(t>=firstStamp&&t<=endStamp)result.push(new Date(t).toISOString().slice(0,10));
+      for(let t=Math.max(new Date(from+'T00:00:00Z').getTime(),firstDate.getTime());t<=Math.min(new Date(to+'T00:00:00Z').getTime(),today.getTime());t+=DAY)result.push(iso(new Date(t)));
       return result;
     }
+    function aggregate(days){
+      const values=days.map(date=>counts.has(date)?counts.get(date):null);
+      return values.some(value=>value===null)?null:values.reduce((x,y)=>x+y,0);
+    }
+    async function fetchDays(days){
+      for(let i=0;i<days.length;i+=7)await Promise.all(days.slice(i,i+7).map(getDay));
+    }
+    const active=Promise.all([countCurrent(prefix+day,'views-today'),countCurrent(totalKey,'views-total')]).then(async a=>{
+      if(a[0]!==null)counts.set(day,a[0]);
+      total=a[1];
+      const weekDays=dayRange(iso(weekStart),day);
+      await fetchDays(weekDays);
+      const weekly=aggregate(weekDays);
+      document.getElementById('views-week').textContent=weekly===null?'—':weekly.toLocaleString();
+    });
     async function getDay(d){
       if(counts.has(d))return;
       try{counts.set(d,await fetchCount(prefix+d,'get'))}catch(e){counts.set(d,null)}
@@ -590,7 +600,7 @@
       if(!arr.length||arr.every(p=>p.count===null)){el.textContent=str('尚無可用資料','No available data');return}
       const ns='http://www.w3.org/2000/svg',W=460,H=165,L=45,R=12,T=15,B=31;
       const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);
-      svg.setAttribute('role','img');svg.setAttribute('aria-label',area?'Cumulative monthly page views':'Monthly page views');
+      svg.setAttribute('role','img');svg.setAttribute('aria-label',area?'Cumulative daily page views':'Daily page views');
       const make=(tag,props,text,parent=svg)=>{const node=document.createElementNS(ns,tag);Object.entries(props).forEach(([k,v])=>node.setAttribute(k,String(v)));if(text!=null)node.textContent=text;parent.appendChild(node);return node};
       const max=Math.max(1,...arr.filter(p=>p.count!==null).map(p=>p.count));
       const x=i=>L+(arr.length===1?(W-L-R)/2:i*(W-L-R)/(arr.length-1));
@@ -601,24 +611,34 @@
         const path=points.map((p,i)=>(i?'L':'M')+x(p.index)+','+y(p.count)).join(' ');
         if(area)make('path',{d:path+' L'+x(points[points.length-1].index)+','+(H-B)+' L'+x(points[0].index)+','+(H-B)+' Z',fill:'#c9e6e8'},null);
         make('path',{d:path,fill:'none',stroke:area?'#267789':'#087d8c','stroke-width':2.6,'stroke-linecap':'round','stroke-linejoin':'round'},null);
-        points.forEach(p=>{const dot=make('circle',{cx:x(p.index),cy:y(p.count),r:3.5,fill:'#fff',stroke:'#087d8c','stroke-width':2},null);make('title',{},p.month+': '+p.count.toLocaleString(),dot)});
+        points.forEach(p=>{const dot=make('circle',{cx:x(p.index),cy:y(p.count),r:3.5,fill:'#fff',stroke:'#087d8c','stroke-width':2},null);make('title',{},p.date+': '+p.count.toLocaleString(),dot)});
         points=[];
       }
       arr.forEach((p,i)=>{if(p.count===null)draw();else points.push({...p,index:i})});draw();
-      arr.forEach((p,i)=>{if(arr.length<=12||i%Math.ceil(arr.length/9)===0||i===arr.length-1)make('text',{x:x(i),y:H-8,'text-anchor':'middle',fill:'#657f89','font-size':arr.length>12?8:10},p.month.slice(2).replace('-','/'))});
+      arr.forEach((p,i)=>{if(arr.length<=12||i%Math.ceil(arr.length/9)===0||i===arr.length-1)make('text',{x:x(i),y:H-8,'text-anchor':'middle',fill:'#657f89','font-size':arr.length>12?8:10},p.date.slice(5).replace('-','/'))});
       el.appendChild(svg);
     }
     async function show(){
-      if(loading)return;loading=true;note.textContent=str('正在彙整每月瀏覽量…','Loading monthly trends…');
+      if(loading)return;
+      loading=true;
+      note.textContent=str('正在彙整每日瀏覽量…','Loading daily views…');
       try{
-        await active;const months=monthList(),days=months.flatMap(daysOf);
-        for(let i=0;i<days.length;i+=8)await Promise.all(days.slice(i,i+8).map(getDay));
-        const monthly=months.map(month=>{const values=daysOf(month).map(d=>counts.get(d));return{month,count:values.some(v=>v==null)?null:values.reduce((a,b)=>a+b,0)}});
-        let after=0,valid=total!==null;const cumulative=new Array(monthly.length);
-        for(let i=monthly.length-1;i>=0;i--){cumulative[i]={month:monthly[i].month,count:valid?Math.max(0,total-after):null};if(monthly[i].count===null)valid=false;else after+=monthly[i].count}
-        paint('visitor-monthly',monthly,false);paint('visitor-cumulative',cumulative,true);
-        note.textContent=monthly.some(x=>x.count===null)?str('部分月份資料暫時無法讀取，圖中保留缺口。','Some monthly data unavailable; gaps are preserved.'):total===null?str('累計計數暫時無法取得。','Cumulative counter unavailable.'):'';
-      }catch(e){note.textContent=str('無法載入歷史計數。','Unable to load historical statistics.')}
+        await active;
+        const days=dayRange(first,day);
+        await fetchDays(days);
+        const daily=days.map(date=>({date,count:counts.has(date)?counts.get(date):null}));
+        // Anchor historic cumulative totals to the existing overall counter.
+        let after=0,valid=total!==null;
+        const cumulative=new Array(daily.length);
+        for(let i=daily.length-1;i>=0;i--){
+          cumulative[i]={date:daily[i].date,count:valid?Math.max(0,total-after):null};
+          if(daily[i].count===null)valid=false;
+          else after+=daily[i].count;
+        }
+        paint('visitor-daily',daily,false);
+        paint('visitor-cumulative',cumulative,true);
+        note.textContent=daily.some(x=>x.count===null)?str('部分日期暫時無法讀取，圖表保留缺口。','Some daily counts are unavailable; gaps are preserved.'):total===null?str('累積總數暫時無法取得。','Cumulative total unavailable.'):'';
+      }catch(e){note.textContent=str('目前無法取得歷史統計。','Unable to load historical statistics.')}
       finally{loading=false}
     }
     chartPanel.addEventListener('toggle',()=>{if(chartPanel.open)show()});
